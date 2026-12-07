@@ -1,0 +1,45 @@
+Projeleriniz ekte paylaşılmıştır. OPENCV kütüphanesi ve Python dili kullanılarak projenizi implement etmeniz beklenmektedir.
+
+2 farklı çıktı elde etmeniz gerekmektedir. 
+
+Çıktı 1: OPENCV implentasyonu ve sonuçları
+
+Çıktı 2: OPENCV'nin kullandığı metodu sizin ayrıca implement etmeniz. Sonuçları, OPENCV ile kıyaslamanız.
+
+
+
+Final sınavından önceki son 2 hafta proje sunumları ve demo'lar yapılacaktır.
+
+konu: hough transform
+
+ders haftalık konuları
+1. Hafta:
+Bilgisayarlı Görüye Giriş
+2. Hafta:
+Lineer Cebir ve Sayısal Teknikler
+3. Hafta:
+Görüntü Oluşturma
+4. Hafta:
+Görüntülerde Nokta ve Komşuluk Operatörleri
+5. Hafta:
+Görüntüleme Geometrisi: Geometrik 2B ve 3B Dönüşümleri
+6. Hafta:
+Öznitelik Algılama ve Eşleştirme
+7. Hafta:
+Görüntü Hizalama
+8. Hafta:
+Görüntü Birleştirme
+9. Hafta:
+Hareket Kestirimi
+10. Hafta:
+Derinlik Kestirimi
+11. Hafta:
+3B Yeniden Oluşturma
+12. Hafta:
+Nesne Tespiti
+13. Hafta:
+Nesne Tanıma
+14. Hafta:
+Sahne Anlama
+15. Hafta:
+Final Sınavı
