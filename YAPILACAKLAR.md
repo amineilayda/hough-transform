@@ -3,18 +3,20 @@
 > Teslim: Sunum + demo 13–14. haftada (finalden önceki son 2 hafta)
 
 ## Faz 0 — Hazırlık ve Teori
-- [ ] Python sanal ortamı kur (`python -m venv .venv`)
-- [ ] `pip install -r requirements.txt`
+- [x] Python sanal ortamı kur (`python -m venv .venv`)
+- [x] `pip install -r requirements.txt`
 - [x] Klasör yapısı ve iskelet kodlar
-- [ ] Teori: `ρ = x·cosθ + y·sinθ` temsili ve neden y=mx+b kullanılmadığı
-- [ ] Teori: görüntü uzayı ↔ parametre uzayı (nokta → sinüs eğrisi)
-- [ ] Teori: akümülatör, oylama, eşik, tepe bulma
-- [ ] Teori: daire Hough (3B `(a,b,r)`) ve OpenCV'nin Hough Gradient yöntemi
-- [ ] Teori: Standart vs. Probabilistic Hough (`HoughLinesP`)
-- [ ] Ders bağlantısı notları: Gaussian/Sobel (4. hafta), Canny (6. hafta)
+- [x] Teori: `ρ = x·cosθ + y·sinθ` temsili ve neden y=mx+b kullanılmadığı
+- [x] Teori: görüntü uzayı ↔ parametre uzayı (nokta → sinüs eğrisi)
+- [x] Teori: akümülatör, oylama, eşik, tepe bulma
+- [x] Teori: daire Hough (3B `(a,b,r)`) ve OpenCV'nin Hough Gradient yöntemi
+- [x] Teori: Standart vs. Probabilistic Hough (`HoughLinesP`)
+- [x] Ders bağlantısı notları: Gaussian/Sobel (4. hafta), Canny (6. hafta)
+- [x] Teori notları → `report/teori_notlari.md`
+- [x] Teori görselleri (ρ–θ, sinüs eğrileri) → `python -m report.figures`
 
 ## Faz 1 — Veri Seti
-- [ ] Sentetik görüntüleri üret: `python data/generate_synthetic.py`
+- [x] Sentetik görüntüleri üret: `python data/generate_synthetic.py`
 - [ ] Gerçek görüntüler topla → `data/real/`
   - [ ] Yol şeritleri (fotoğraf + kısa dashcam videoları → `data/videos/`)
   - [ ] Bina / pencere kenarları
