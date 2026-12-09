@@ -1,36 +1,161 @@
-"""OpenCV ve kendi uygulamanın hız + doğruluk kıyası."""
+import glob
+import os
+import re
 import time
 import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from src.common.preprocess import load_image, to_gray, edge_map
+from src.custom_impl.hough_lines import (
+    hough_lines,
+    build_accumulator,
+    build_accumulator_loop,
+)
+from src.custom_impl.hough_circles import hough_circles_gradient
+from src.opencv_impl.lines import opencv_hough_lines
+from src.opencv_impl.circles import opencv_hough_circles
+from src.compare.metrics import (
+    evaluate_lines,
+    evaluate_circles,
+    extract_gt_lines_from_image,
+    extract_gt_circles_from_image,
+    plot_noise_performance,
+)
 
 
-def time_it(fn, *args, repeats=5, **kwargs):
-    """fn'i repeats kez çalıştırır. Dönüş: (son_sonuç, ortalama_sn, std_sn)"""
-    times, result = [], None
-    for _ in range(repeats):
-        t0 = time.perf_counter()
-        result = fn(*args, **kwargs)
-        times.append(time.perf_counter() - t0)
-    return result, float(np.mean(times)), float(np.std(times))
+def _parse_noise_level(filename: str) -> int:
+    m = re.search(r"noise(\d+)", filename.lower())
+    return int(m.group(1)) if m else 0
 
 
-def compare_methods(methods: dict, *args, repeats=5, **kwargs):
-    """methods: {"OpenCV": fn1, "Custom": fn2}. Hata verenleri atlar."""
+def run_speed_benchmark(img_path: str = "data/synthetic/lines_noise0.png", out_dir: str = "results") -> pd.DataFrame:
+    """Saf Python döngü, NumPy vektörize ve OpenCV sürelerini ölçer ve bar grafik kaydeder."""
+    os.makedirs(out_dir, exist_ok=True)
+    img = load_image(img_path)
+    edges = edge_map(img)
+
     rows = []
-    for name, fn in methods.items():
-        try:
-            res, mean_t, std_t = time_it(fn, *args, repeats=repeats, **kwargs)
-            rows.append(dict(method=name, n=len(res), mean_ms=mean_t * 1e3,
-                             std_ms=std_t * 1e3, result=res))
-        except NotImplementedError as e:
-            rows.append(dict(method=name, n=None, mean_ms=None, std_ms=None,
-                             result=None, error=str(e)))
-    return rows
+
+    t0 = time.perf_counter()
+    acc_loop, _, _ = build_accumulator_loop(edges)
+    dt_loop = (time.perf_counter() - t0) * 1000.0
+    rows.append({"yontem": "Pure Python Loop (Acc)", "sure_ms": round(dt_loop, 2)})
+
+    t0 = time.perf_counter()
+    acc_vec, _, _ = build_accumulator(edges)
+    dt_vec = (time.perf_counter() - t0) * 1000.0
+    rows.append({"yontem": "NumPy Vectorized (Acc)", "sure_ms": round(dt_vec, 2)})
+
+    t0 = time.perf_counter()
+    _ = hough_lines(edges, threshold=100)
+    dt_custom = (time.perf_counter() - t0) * 1000.0
+    rows.append({"yontem": "Custom HoughLines", "sure_ms": round(dt_custom, 2)})
+
+    t0 = time.perf_counter()
+    _ = opencv_hough_lines(edges, threshold=100)
+    dt_ocv = (time.perf_counter() - t0) * 1000.0
+    rows.append({"yontem": "OpenCV HoughLines", "sure_ms": round(dt_ocv, 2)})
+
+    df_speed = pd.DataFrame(rows)
+    df_speed.to_csv(os.path.join(out_dir, "benchmark_timing.csv"), index=False)
+
+    plt.figure(figsize=(8, 4.5))
+    bars = plt.bar(df_speed["yontem"], df_speed["sure_ms"])
+    plt.title(f"Hız Kıyaslaması ({os.path.basename(img_path)})")
+    plt.ylabel("Süre (ms)")
+    plt.xticks(rotation=15, ha="right")
+    plt.grid(axis="y", linestyle="--", alpha=0.4)
+    for bar in bars:
+        h_val = bar.get_height()
+        plt.text(bar.get_x() + bar.get_width() / 2.0, h_val, f"{h_val:.1f}", ha="center", va="bottom", fontsize=8)
+    plt.tight_layout()
+    plt.savefig(os.path.join(out_dir, "benchmark_timing.png"), dpi=150)
+    plt.close()
+
+    diff_val = int(np.abs(acc_loop - acc_vec).max())
+    print(f"[Benchmark] Akümülatör maks. farkı: {diff_val} | Döngü/Vektörize hızlanma: {dt_loop / max(dt_vec, 0.01):.2f}x")
+    return df_speed
 
 
-def print_table(rows):
-    print(f"{'Yöntem':<20}{'Tespit':>8}{'Süre (ms)':>14}")
-    for r in rows:
-        if r.get("error"):
-            print(f"{r['method']:<20}{'-':>8}{'(yazılmadı)':>14}")
-        else:
-            print(f"{r['method']:<20}{r['n']:>8}{r['mean_ms']:>10.2f} ± {r['std_ms']:.1f}")
+def run_synthetic_accuracy(out_dir: str = "results") -> pd.DataFrame:
+    """Sentetik doğru ve daire görüntülerinde gürültü seviyesine göre metrikleri üretir."""
+    os.makedirs(out_dir, exist_ok=True)
+    records = []
+
+    # 1. Doğru gürültü serisi
+    line_files = sorted(glob.glob("data/synthetic/lines_noise*.png"))
+    clean_line_path = next((p for p in line_files if _parse_noise_level(p) == 0), line_files[0] if line_files else None)
+    gt_lines = extract_gt_lines_from_image(load_image(clean_line_path), threshold=120) if clean_line_path else []
+
+    for path in line_files:
+        fname = os.path.basename(path)
+        n_lvl = _parse_noise_level(fname)
+        img = load_image(path)
+        edges = edge_map(img)
+
+        for impl_name, fn in [
+            ("Custom", lambda e: hough_lines(e, threshold=120)),
+            ("OpenCV", lambda e: opencv_hough_lines(e, threshold=120)),
+        ]:
+            t0 = time.perf_counter()
+            preds = fn(edges)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            m = evaluate_lines(preds, gt_lines)
+            records.append(
+                {
+                    "task": "HoughLines",
+                    "file": fname,
+                    "noise_level": n_lvl,
+                    "impl": impl_name,
+                    "time_ms": round(dt_ms, 2),
+                    "detections": len(preds),
+                    **m,
+                }
+            )
+
+    # 2. Daire gürültü serisi
+    circle_files = sorted(glob.glob("data/synthetic/circles_noise*.png"))
+    clean_circle_path = next((p for p in circle_files if _parse_noise_level(p) == 0), circle_files[0] if circle_files else None)
+    gt_circles = extract_gt_circles_from_image(load_image(clean_circle_path)) if clean_circle_path else []
+
+    for path in circle_files:
+        fname = os.path.basename(path)
+        n_lvl = _parse_noise_level(fname)
+        img = load_image(path)
+        gray = to_gray(img)
+
+        for impl_name, fn in [
+            ("Custom", lambda g, c_img: hough_circles_gradient(g, dp=1.2, min_dist=30, param1=140, param2=45, min_radius=15, max_radius=140)),
+            ("OpenCV", lambda g, c_img: opencv_hough_circles(c_img, dp=1.2, min_dist=30, param1=140, param2=45, min_radius=15, max_radius=140)),
+        ]:
+            t0 = time.perf_counter()
+            preds = fn(gray, img)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            m = evaluate_circles(preds, gt_circles)
+            records.append(
+                {
+                    "task": "HoughCircles",
+                    "file": fname,
+                    "noise_level": n_lvl,
+                    "impl": impl_name,
+                    "time_ms": round(dt_ms, 2),
+                    "detections": len(preds),
+                    **m,
+                }
+            )
+
+    df_acc = pd.DataFrame(records)
+    csv_path = os.path.join(out_dir, "synthetic_metrics.csv")
+    df_acc.to_csv(csv_path, index=False)
+
+    plot_noise_performance(df_acc, "HoughLines", os.path.join(out_dir, "noise_curve_lines.png"))
+    plot_noise_performance(df_acc, "HoughCircles", os.path.join(out_dir, "noise_curve_circles.png"))
+
+    print(f"[Metrics] Kaydedildi: {csv_path} ({len(df_acc)} satır)")
+    return df_acc
+
+
+if __name__ == "__main__":
+    run_speed_benchmark()
+    run_synthetic_accuracy()

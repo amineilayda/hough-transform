@@ -1,157 +1,218 @@
-"""Uygulama: Hough ile yol şeridi tespiti.
-
-Hat (pipeline):
-  1. Kenar haritası (gri -> blur -> Canny)
-  2. ROI maskesi: yalnızca yolun bulunduğu alt yamuk bölge
-  3. HoughLinesP ile doğru parçaları (OpenCV veya kendi uygulamamız)
-  4. Eğime göre sol / sağ şerit ayrımı + yatay/gürültü parçaları eleme
-  5. Her taraf için parçaları tek bir doğruya ortalama (uzunluk ağırlıklı)
-  6. (Video) Kareler arası yumuşatma ile titremeyi azaltma
-"""
 import cv2
 import numpy as np
 
-from src.common.preprocess import edge_map
+from src.common.preprocess import to_gray
+from src.common.draw import draw_segments
+from src.custom_impl.hough_lines_p import hough_lines_p
 from src.opencv_impl.lines import opencv_hough_lines_p
 
 
-def roi_mask(edges, top_ratio=0.6, top_width_ratio=0.1, bottom_margin_ratio=0.05):
-    """Görüntünün alt kısmındaki yamuk bölge dışını siler."""
-    h, w = edges.shape[:2]
-    top_y = int(h * top_ratio)
-    cx = w / 2
-    poly = np.array([[
-        (int(w * bottom_margin_ratio), h),
-        (int(cx - w * top_width_ratio), top_y),
-        (int(cx + w * top_width_ratio), top_y),
-        (int(w * (1 - bottom_margin_ratio)), h),
-    ]], dtype=np.int32)
-    mask = np.zeros_like(edges)
-    cv2.fillPoly(mask, poly, 255)
-    return cv2.bitwise_and(edges, mask), poly
+def lane_color_mask(img_bgr: np.ndarray) -> np.ndarray:
+    """Asfalt üzerindeki beyaz ve sarı yol çizgileri için ikili maske üretir."""
+    hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
+    hls = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HLS)
+
+    # Uzaktaki/üstteki daha soluk beyaz şeritleri de kapsayan maske
+    white_hls = cv2.inRange(
+        hls,
+        np.array([0, 152, 0], dtype=np.uint8),
+        np.array([180, 255, 160], dtype=np.uint8),
+    )
+    white_hsv = cv2.inRange(
+        hsv,
+        np.array([0, 0, 160], dtype=np.uint8),
+        np.array([180, 95, 255], dtype=np.uint8),
+    )
+    white_mask = cv2.bitwise_or(white_hls, white_hsv)
+
+    # Sarı şeritler
+    yellow_mask = cv2.inRange(
+        hsv,
+        np.array([12, 50, 85], dtype=np.uint8),
+        np.array([42, 255, 255], dtype=np.uint8),
+    )
+
+    combined = cv2.bitwise_or(white_mask, yellow_mask)
+    kernel = np.ones((3, 3), np.uint8)
+    return cv2.morphologyEx(combined, cv2.MORPH_CLOSE, kernel, iterations=1)
 
 
-def split_left_right(segments, img_width, min_abs_slope=0.4):
-    """Eğime göre sol (negatif eğim, görüntünün solu) / sağ şerit parçaları."""
-    left, right = [], []
+def _is_valid_lane_segment(x1, y1, x2, y2, min_abs_slope: float, min_len: float) -> bool:
+    """Çok kısa veya tam yatay alakasız çizgileri elemek için kontrol."""
+    dx = float(x2 - x1)
+    dy = float(y2 - y1)
+    length = float(np.hypot(dx, dy))
+    if length < min_len:
+        return False
+    if abs(dx) < 1e-5:
+        return True
+    slope = abs(dy / dx)
+    return slope >= min_abs_slope
+
+
+def merge_lane_segments(
+    segments,
+    img_shape,
+    max_slope_diff=0.30,
+    max_x_dist=85.0,
+    extend_up_ratio=0.14,
+):
+    """Yakın eğim ve yatay konuma sahip şerit parçalarını birleştirir ve yukarı uzatır."""
+    h, w = img_shape[:2]
+    items = []
     for x1, y1, x2, y2 in segments:
-        if x2 == x1:
+        dx = float(x2 - x1)
+        dy = float(y2 - y1)
+        length = float(np.hypot(dx, dy))
+        if length < 4.0:
             continue
-        slope = (y2 - y1) / (x2 - x1)
-        if abs(slope) < min_abs_slope:   # yataya yakın: şerit değil
+        if abs(dx) < 1e-4:
+            slope = 1e4 if dy >= 0 else -1e4
+        else:
+            slope = dy / dx
+        mid_x = 0.5 * (x1 + x2)
+        items.append((slope, mid_x, length, (x1, y1, x2, y2)))
+
+    if not items:
+        return []
+
+    used = [False] * len(items)
+    merged = []
+
+    for i, (s_i, mx_i, l_i, seg_i) in enumerate(items):
+        if used[i]:
             continue
-        length = np.hypot(x2 - x1, y2 - y1)
-        intercept = y1 - slope * x1
-        mid_x = (x1 + x2) / 2
-        if slope < 0 and mid_x < img_width / 2:
-            left.append((slope, intercept, length))
-        elif slope > 0 and mid_x > img_width / 2:
-            right.append((slope, intercept, length))
-    return left, right
+        group = [items[i]]
+        used[i] = True
+
+        for j in range(i + 1, len(items)):
+            if used[j]:
+                continue
+            s_j, mx_j, l_j, _ = items[j]
+            same_sign = (s_i * s_j) >= -0.08 or (abs(s_i) > 50 and abs(s_j) > 50)
+            slope_close = abs(s_i - s_j) <= max_slope_diff or (abs(s_i) > 50 and abs(s_j) > 50)
+            if same_sign and slope_close and abs(mx_i - mx_j) <= max_x_dist:
+                group.append(items[j])
+                used[j] = True
+
+        weights = np.array([g[2] for g in group], dtype=np.float64)
+        slopes = np.array([g[0] for g in group], dtype=np.float64)
+        mean_slope = float(np.average(slopes, weights=weights))
+
+        xs = np.array([g[3][0] for g in group] + [g[3][2] for g in group], dtype=np.float64)
+        ys = np.array([g[3][1] for g in group] + [g[3][3] for g in group], dtype=np.float64)
+
+        up_pad = int(h * extend_up_ratio)
+        y_min = int(max(0, ys.min() - up_pad))
+        y_max = int(min(h - 1, max(ys.max() + 10, h * 0.96)))
+        if y_max <= y_min:
+            continue
+
+        if abs(mean_slope) > 50.0:
+            x_mean = float(np.mean(xs))
+            ix = int(round(x_mean))
+            if 0 <= ix < w:
+                merged.append((ix, y_min, ix, y_max))
+            continue
+
+        if abs(mean_slope) < 1e-3:
+            continue
+
+        x_mean = float(np.mean(xs))
+        y_mean = float(np.mean(ys))
+        intercept = y_mean - mean_slope * x_mean
+
+        x_at_min = (y_min - intercept) / mean_slope
+        x_at_max = (y_max - intercept) / mean_slope
+
+        if -w * 0.5 <= x_at_min <= w * 1.5 and -w * 0.5 <= x_at_max <= w * 1.5:
+            merged.append((int(round(x_at_min)), y_min, int(round(x_at_max)), y_max))
+
+    return merged
 
 
-def average_lane(params):
-    """Uzunluk ağırlıklı ortalama (slope, intercept). Boşsa None."""
-    if not params:
-        return None
-    arr = np.array(params)
-    return tuple(np.average(arr[:, :2], axis=0, weights=arr[:, 2]))
+def detect_lanes(
+    img_bgr: np.ndarray,
+    use_custom: bool = True,
+    top_ratio: float = 0.25,
+    min_abs_slope: float = 0.15,
+    use_color_filter: bool = True,
+    merge_lines: bool = True,
+    hough_kwargs: dict | None = None,
+):
+    """Yol şeritlerini üst ve alt bölgelerde tespit eder, birleştirir ve çizer."""
+    hough_kwargs = hough_kwargs or {}
+    h, w = img_bgr.shape[:2]
 
+    gray = to_gray(img_bgr)
+    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
+    enhanced_gray = clahe.apply(gray)
+    edges = cv2.Canny(enhanced_gray, 35, 130)
 
-def lane_to_points(lane, y_bottom, y_top):
-    """y = m x + b doğrusunu iki uç noktaya çevirir."""
-    if lane is None:
-        return None
-    m, b = lane
-    return (int((y_bottom - b) / m), int(y_bottom), int((y_top - b) / m), int(y_top))
+    if use_color_filter:
+        c_mask = lane_color_mask(img_bgr)
+        dilated_color = cv2.dilate(c_mask, np.ones((7, 7), np.uint8), iterations=1)
+        combined_edges = cv2.bitwise_and(edges, dilated_color)
+        if cv2.countNonZero(combined_edges) < 100:
+            combined_edges = edges
+    else:
+        combined_edges = edges
 
+    # Geniş ROI maskesi
+    roi_mask = np.zeros_like(combined_edges)
+    y_top = int(h * top_ratio)
+    poly = np.array(
+        [[(int(w * 0.01), h), (int(w * 0.05), y_top), (int(w * 0.95), y_top), (int(w * 0.99), h)]],
+        dtype=np.int32,
+    )
+    cv2.fillPoly(roi_mask, poly, 255)
+    roi_edges = cv2.bitwise_and(combined_edges, roi_mask)
 
-class LaneDetector:
-    """Görüntü ve video için şerit dedektörü.
+    thr = int(hough_kwargs.get("threshold", 12))
+    min_len = int(hough_kwargs.get("min_line_length", 10))
+    max_gap = int(hough_kwargs.get("max_line_gap", 40))
 
-    hough_fn: (edges, **kwargs) -> [(x1, y1, x2, y2), ...]
-              varsayılan OpenCV; kendi uygulama için custom_impl.hough_lines_p
-    smoothing: 0 = yumuşatma yok, 0.8 = önceki karelere güçlü bağlılık (video)
-    """
+    hough_fn = hough_lines_p if use_custom else opencv_hough_lines_p
 
-    def __init__(self, hough_fn=opencv_hough_lines_p, smoothing=0.0,
-                 canny_low=50, canny_high=150, top_ratio=0.6,
-                 hough_kwargs=None):
-        self.hough_fn = hough_fn
-        self.smoothing = smoothing
-        self.canny_low, self.canny_high = canny_low, canny_high
-        self.top_ratio = top_ratio
-        self.hough_kwargs = hough_kwargs or dict(threshold=30, min_line_length=20,
-                                                 max_line_gap=60)
-        self._prev = {"left": None, "right": None}
+    # 1. Geçiş: Genel şerit segmentleri
+    raw_segs = hough_fn(roi_edges, threshold=thr, min_line_length=min_len, max_line_gap=max_gap)
 
-    def _smooth(self, side, lane):
-        prev = self._prev[side]
-        if lane is None:
-            return prev
-        if prev is not None and self.smoothing > 0:
-            a = self.smoothing
-            lane = (a * prev[0] + (1 - a) * lane[0], a * prev[1] + (1 - a) * lane[1])
-        self._prev[side] = lane
-        return lane
+    # 2. Geçiş: Üst kısımdaki küçük/soluk şeritler için daha duyarlı tarama
+    upper_mask = np.zeros_like(roi_edges)
+    y_mid = int(h * 0.65)
+    upper_poly = np.array(
+        [[(int(w * 0.08), y_mid), (int(w * 0.12), y_top), (int(w * 0.88), y_top), (int(w * 0.92), y_mid)]],
+        dtype=np.int32,
+    )
+    cv2.fillPoly(upper_mask, upper_poly, 255)
+    upper_edges = cv2.bitwise_and(roi_edges, upper_mask)
+    upper_segs = hough_fn(
+        upper_edges,
+        threshold=max(4, thr // 3),
+        min_line_length=max(4, min_len // 2),
+        max_line_gap=max_gap + 15,
+    )
 
-    def detect(self, img):
-        """Dönüş: dict(left, right, segments, edges, roi_poly)"""
-        h, w = img.shape[:2]
-        edges = edge_map(img, low=self.canny_low, high=self.canny_high)
-        masked, poly = roi_mask(edges, top_ratio=self.top_ratio)
-        segments = self.hough_fn(masked, **self.hough_kwargs)
-        left_p, right_p = split_left_right(segments, w)
-        left = self._smooth("left", average_lane(left_p))
-        right = self._smooth("right", average_lane(right_p))
-        y_top = int(h * self.top_ratio)
-        return dict(left=lane_to_points(left, h, y_top),
-                    right=lane_to_points(right, h, y_top),
-                    segments=segments, edges=masked, roi_poly=poly)
+    all_segs = list(raw_segs) + list(upper_segs)
 
-    @staticmethod
-    def draw(img, result, show_segments=True, show_roi=True):
-        out = img.copy()
-        if show_roi:
-            cv2.polylines(out, result["roi_poly"], True, (255, 255, 0), 1)
-        if show_segments:
-            for x1, y1, x2, y2 in result["segments"]:
-                cv2.line(out, (int(x1), int(y1)), (int(x2), int(y2)), (0, 165, 255), 1)
-        left, right = result["left"], result["right"]
-        if left and right:  # şerit alanını yarı saydam boya
-            overlay = out.copy()
-            pts = np.array([[left[0], left[1]], [left[2], left[3]],
-                            [right[2], right[3]], [right[0], right[1]]], np.int32)
-            cv2.fillPoly(overlay, [pts], (0, 255, 0))
-            out = cv2.addWeighted(overlay, 0.25, out, 0.75, 0)
-        for lane in (left, right):
-            if lane:
-                cv2.line(out, lane[:2], lane[2:], (0, 0, 255), 6)
-        return out
+    filtered = [
+        (x1, y1, x2, y2)
+        for (x1, y1, x2, y2) in all_segs
+        if _is_valid_lane_segment(
+            x1,
+            y1,
+            x2,
+            y2,
+            min_abs_slope=min_abs_slope,
+            min_len=max(4.0, float(min_len) * 0.4),
+        )
+    ]
 
+    final_lanes = (
+        merge_lane_segments(filtered, img_bgr.shape)
+        if merge_lines
+        else filtered
+    )
 
-def process_video(path, out_path, detector=None, show=False):
-    """Videoyu kare kare işler, sonucu out_path'e yazar."""
-    detector = detector or LaneDetector(smoothing=0.8)
-    cap = cv2.VideoCapture(path)
-    if not cap.isOpened():
-        raise FileNotFoundError(f"Video açılamadı: {path}")
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25
-    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    writer = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
-    n = 0
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        vis = LaneDetector.draw(frame, detector.detect(frame))
-        writer.write(vis)
-        n += 1
-        if show:
-            cv2.imshow("Serit Tespiti", vis)
-            if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
-                break
-    cap.release()
-    writer.release()
-    cv2.destroyAllWindows()
-    return n
+    vis = draw_segments(img_bgr, final_lanes)
+    return vis, final_lanes
