@@ -8,6 +8,8 @@ import streamlit as st
 
 from src.common.preprocess import load_image, to_gray, edge_map
 from src.common.draw import draw_polar_lines, draw_segments, draw_circles
+from src.common.hough_viz import plot_accumulator
+import matplotlib.pyplot as plt
 from src.custom_impl.hough_lines import (
     hough_lines,
     build_accumulator,
@@ -237,6 +239,10 @@ with tab_live:
 
     col_ctrl1, col_ctrl2, col_ctrl3, col_ctrl4 = st.columns(4)
 
+    # Akümülatör ısı haritası için (yalnızca Standart Doğru görevinde dolar)
+    hough_acc = None
+    acc_lines_c, acc_lines_o = None, None
+
     if task == "Standart Doğru (HoughLines)":
         with col_ctrl1:
             canny_low = st.slider("Canny Low", 10, 250, 50)
@@ -255,10 +261,12 @@ with tab_live:
 
         if run_mode in ("Yan Yana (Custom vs OpenCV)", "Sadece Custom (Bizim Kod)"):
             t0 = time.perf_counter()
-            lines_c = hough_lines(edges, threshold=threshold)
+            lines_c, acc_c, rhos_c, thetas_c = hough_lines(edges, threshold=threshold, return_accumulator=True)
             t_custom = (time.perf_counter() - t0) * 1000
             n_custom = len(lines_c)
             res_custom = draw_polar_lines(work_img, lines_c[:max_draw])
+            hough_acc = (acc_c, rhos_c, thetas_c)
+            acc_lines_c = lines_c[:max_draw]
 
         if run_mode in ("Yan Yana (Custom vs OpenCV)", "Sadece OpenCV"):
             t0 = time.perf_counter()
@@ -266,6 +274,12 @@ with tab_live:
             t_ocv = (time.perf_counter() - t0) * 1000
             n_ocv = len(lines_o)
             res_ocv = draw_polar_lines(work_img, lines_o[:max_draw])
+            acc_lines_o = lines_o[:max_draw]
+
+        if hough_acc is None:
+            # "Sadece OpenCV" modunda OpenCV akümülatörü dışarı vermediği için
+            # aynı kenar haritasından kendi akümülatörümüzü hesaplıyoruz
+            hough_acc = build_accumulator(edges)
 
     elif task == "Olasılıklı Doğru (HoughLinesP)":
         with col_ctrl1:
@@ -428,6 +442,27 @@ with tab_live:
         with c2:
             st.subheader("OpenCV (C++)")
             st.image(cv2.cvtColor(res_ocv, cv2.COLOR_BGR2RGB), use_container_width=True)
+
+    if hough_acc is not None:
+        st.divider()
+        st.subheader("Hough Uzayı — Akümülatör Isı Haritası")
+        st.caption(
+            "Her kenar pikseli (ρ, θ) uzayında bir **sinüs eğrisi** çizer: o noktadan geçebilecek "
+            "tüm doğrulara birer oy. Eğrilerin kesiştiği **parlak noktalar** görüntüdeki doğrulardır. "
+            "Yeşil daire: bizim `find_peaks` ile bulduğumuz tepeler · Mavi çarpı: OpenCV'nin bulduğu doğrular. "
+            "İşaretlerin üst üste binmesi iki uygulamanın aynı doğruları bulduğunu gösterir."
+        )
+        log_scale = st.checkbox("Logaritmik ölçek (zayıf eğrileri de göster)", value=True)
+        acc_v, rhos_v, thetas_v = hough_acc
+        fig_acc = plot_accumulator(acc_v, rhos_v, thetas_v,
+                                   custom_lines=acc_lines_c, opencv_lines=acc_lines_o,
+                                   log_scale=log_scale)
+        st.pyplot(fig_acc, use_container_width=True)
+        plt.close(fig_acc)
+        st.caption(
+            f"Akümülatör boyutu: {acc_v.shape[0]} ρ × {acc_v.shape[1]} θ hücre · "
+            f"En yüksek oy: {int(acc_v.max())} · Oy eşiği: {threshold}"
+        )
 
 
 # ==============================================================================

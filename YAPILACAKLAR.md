@@ -49,7 +49,7 @@
 - [x] Her merkez için yarıçap histogramı
 - [ ] (Opsiyonel) `hough_circles_3d` — klasik 3B akümülatör
 ### Görselleştirme
-- [x] Akümülatör (Hough uzayı) ısı haritası
+- [x] Akümülatör (Hough uzayı) ısı haritası — Streamlit "Canlı Görsel" sekmesi, Standart Doğru görevi (`src/common/hough_viz.py`); bizim tepeler ve OpenCV doğruları üzerinde işaretli
 
 ## Faz 4 — Kıyaslama
 - [x] Doğruluk: ρ/θ hatası, merkez/yarıçap hatası (`src/compare/metrics.py`) — gerçek değerler artık `data/synthetic/*.json`'dan okunuyor; daire uygulamasına OpenCV ile aynı Gaussian ön işleme veriliyor (önceki `0` düşüşü buradan kaynaklanıyordu)
