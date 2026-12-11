@@ -52,10 +52,10 @@
 - [x] Akümülatör (Hough uzayı) ısı haritası
 
 ## Faz 4 — Kıyaslama
-- [x] Doğruluk: ρ/θ hatası, merkez/yarıçap hatası (`src/compare/metrics.py`) — *(tekrar bak: `circles_noise25` ve `circles_noise50` değerleri `0`'a düşüyor, CSV'den doğrula)*
-- [x] Sentetik veride precision / recall / F1 — *(tekrar bak: temiz görüntüden türetilen GT ile `recall=1.0` durumunu raporda netleştir)*
+- [x] Doğruluk: ρ/θ hatası, merkez/yarıçap hatası (`src/compare/metrics.py`) — gerçek değerler artık `data/synthetic/*.json`'dan okunuyor; daire uygulamasına OpenCV ile aynı Gaussian ön işleme veriliyor (önceki `0` düşüşü buradan kaynaklanıyordu)
+- [x] Sentetik veride precision / recall / F1 — *(raporda tartış: doğrularda iki uygulama da recall=1.0, ama 2 px kalın çizginin iki kenarı ayrı tespit edildiği için precision ~0.3)*
 - [x] Hız: OpenCV vs. NumPy vs. saf Python (`src/compare/benchmark.py` + Streamlit benchmark)
-- [x] Gürültü seviyesine göre başarı grafiği — *(tekrar bak: `noise_curve_circles.png` içinde `25–50` düşüşü)*
+- [x] Gürültü seviyesine göre başarı grafiği (`noise_curve_*.png`)
 - [x] Aynı parametrelerle iki sürüm arası fark analizi
 - [x] Tablolar + zamanlama bar grafiği
 - [x] Farkların nedenleri yazısı (yuvarlama, tepe bulma, C++ optimizasyonu)
@@ -68,6 +68,8 @@
 - [x] ROI yamuğunu ve Hough parametrelerini gerçek veriye göre ayarla
 - [x] Videoda kareler arası yumuşatma (`smoothing`) ayarı — *(tekrar bak: eşleştirmeli yumuşatma sonrası ilerleyen karelerin kararlılığı)*
 - [x] Kendi `hough_lines_p` uygulamasıyla şerit tespiti (`--mode custom`)
+- [ ] `main.py` ile büyük gerçek fotoğraflarda çok fazla tespit (yol1: ~1400 parça, para1: ~3100 daire) — görüntüyü küçült veya parametreleri ayarla (Streamlit arayüzü görüntüyü zaten küçültüyor)
+- [ ] Dashcam videoları `.gitignore`'da — ekiple paylaşım yolu bul (Drive linki veya küçük bir örnek video)
 - [ ] Zor durumlar: viraj, gölge, gece, silik şerit — başarısızlıkları raporla
 - [x] (Bonus) Renk filtresi (HLS/HSV ile beyaz/sarı şerit maskesi) eklendi
 - [ ] (Bonus) Viraj için 2. derece polinom uydurma ile kıyas
@@ -76,7 +78,7 @@
 - [x] Trackbar'lı etkileşimli demo (`demo/trackbar_demo.py`) + Streamlit arayüzü (`demo/app.py`)
 - [x] Şerit tespiti videosu demosu (OpenCV vs. kendi uygulama yan yana) — *(tekrar bak: demo sırasında `Frame Step` ve `Alpha` ile akıcılık testi)*
 - [ ] (Bonus) Webcam ile canlı tespit
-- [x] `main.py` tüm modlarda (`opencv` / `custom` / `compare`) çalışıyor
+- [x] `main.py` tüm modlarda (`opencv` / `custom` / `compare`) çalışıyor — yeni `detect_lanes` API'sine uyarlandı
 
 ## Faz 6 — Rapor ve Sunum
 - [ ] Rapor: giriş, teori, yöntem, iki uygulama, kıyas, tartışma, sonuç

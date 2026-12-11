@@ -1,7 +1,9 @@
 import glob
+import json
 import os
 import re
 import time
+import cv2
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -18,8 +20,6 @@ from src.opencv_impl.circles import opencv_hough_circles
 from src.compare.metrics import (
     evaluate_lines,
     evaluate_circles,
-    extract_gt_lines_from_image,
-    extract_gt_circles_from_image,
     plot_noise_performance,
 )
 
@@ -27,6 +27,22 @@ from src.compare.metrics import (
 def _parse_noise_level(filename: str) -> int:
     m = re.search(r"noise(\d+)", filename.lower())
     return int(m.group(1)) if m else 0
+
+
+def _load_gt(img_path: str, key: str) -> list:
+    """Sentetik görüntünün yanındaki JSON'dan gerçek değerleri (ground truth) okur.
+
+    data/generate_synthetic.py her görüntü için çizdiği şekillerin parametrelerini
+    aynı adla .json dosyasına yazar. Referans olarak OpenCV'nin kendi çıktısını
+    kullanmak OpenCV lehine taraflı olacağından bağımsız kaynak bu dosyalardır.
+    """
+    json_path = os.path.splitext(img_path)[0] + ".json"
+    if not os.path.exists(json_path):
+        raise FileNotFoundError(
+            f"Gerçek değer dosyası yok: {json_path} — önce `python data/generate_synthetic.py` çalıştırın"
+        )
+    with open(json_path, encoding="utf-8") as f:
+        return json.load(f)[key]
 
 
 def run_speed_benchmark(img_path: str = "data/synthetic/lines_noise0.png", out_dir: str = "results") -> pd.DataFrame:
@@ -84,11 +100,10 @@ def run_synthetic_accuracy(out_dir: str = "results") -> pd.DataFrame:
     records = []
 
     # 1. Doğru gürültü serisi
-    line_files = sorted(glob.glob("data/synthetic/lines_noise*.png"))
-    clean_line_path = next((p for p in line_files if _parse_noise_level(p) == 0), line_files[0] if line_files else None)
-    gt_lines = extract_gt_lines_from_image(load_image(clean_line_path), threshold=120) if clean_line_path else []
+    line_files = sorted(glob.glob("data/synthetic/lines_noise*.png"), key=_parse_noise_level)
 
     for path in line_files:
+        gt_lines = _load_gt(path, "lines")
         fname = os.path.basename(path)
         n_lvl = _parse_noise_level(fname)
         img = load_image(path)
@@ -115,22 +130,24 @@ def run_synthetic_accuracy(out_dir: str = "results") -> pd.DataFrame:
             )
 
     # 2. Daire gürültü serisi
-    circle_files = sorted(glob.glob("data/synthetic/circles_noise*.png"))
-    clean_circle_path = next((p for p in circle_files if _parse_noise_level(p) == 0), circle_files[0] if circle_files else None)
-    gt_circles = extract_gt_circles_from_image(load_image(clean_circle_path)) if clean_circle_path else []
+    circle_files = sorted(glob.glob("data/synthetic/circles_noise*.png"), key=_parse_noise_level)
+    circle_params = dict(dp=1.2, min_dist=30, param1=140, param2=45, min_radius=15, max_radius=140)
 
     for path in circle_files:
+        gt_circles = _load_gt(path, "circles")
         fname = os.path.basename(path)
         n_lvl = _parse_noise_level(fname)
         img = load_image(path)
-        gray = to_gray(img)
 
+        # Adil kıyas: opencv_hough_circles girdiyi 5x5 Gaussian ile yumuşatıyor;
+        # kendi uygulamamıza da aynı ön işleme uygulanır (süreye dahil).
         for impl_name, fn in [
-            ("Custom", lambda g, c_img: hough_circles_gradient(g, dp=1.2, min_dist=30, param1=140, param2=45, min_radius=15, max_radius=140)),
-            ("OpenCV", lambda g, c_img: opencv_hough_circles(c_img, dp=1.2, min_dist=30, param1=140, param2=45, min_radius=15, max_radius=140)),
+            ("Custom", lambda c_img: hough_circles_gradient(
+                cv2.GaussianBlur(to_gray(c_img), (5, 5), 0), **circle_params)),
+            ("OpenCV", lambda c_img: opencv_hough_circles(c_img, blur_ksize=5, **circle_params)),
         ]:
             t0 = time.perf_counter()
-            preds = fn(gray, img)
+            preds = fn(img)
             dt_ms = (time.perf_counter() - t0) * 1000.0
             m = evaluate_circles(preds, gt_circles)
             records.append(
