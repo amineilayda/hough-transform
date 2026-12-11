@@ -317,8 +317,9 @@ with tab_live:
 
         if run_mode in ("Yan Yana (Custom vs OpenCV)", "Sadece Custom (Bizim Kod)"):
             t0 = time.perf_counter()
+            # opencv_hough_circles girdiyi 5x5 Gaussian ile yumuşatıyor; adil kıyas için aynısı
             cs_c = hough_circles_gradient(
-                gray,
+                cv2.GaussianBlur(gray, (5, 5), 0),
                 dp=1.2,
                 min_dist=min_dist,
                 param1=param1,

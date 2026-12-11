@@ -68,7 +68,8 @@
 - [x] ROI yamuğunu ve Hough parametrelerini gerçek veriye göre ayarla
 - [x] Videoda kareler arası yumuşatma (`smoothing`) ayarı — *(tekrar bak: eşleştirmeli yumuşatma sonrası ilerleyen karelerin kararlılığı)*
 - [x] Kendi `hough_lines_p` uygulamasıyla şerit tespiti (`--mode custom`)
-- [ ] `main.py` ile büyük gerçek fotoğraflarda çok fazla tespit (yol1: ~1400 parça, para1: ~3100 daire) — görüntüyü küçült veya parametreleri ayarla (Streamlit arayüzü görüntüyü zaten küçültüyor)
+- [x] `main.py` büyük fotoğrafları küçültüyor (`--max-dim`, varsayılan 800) ve daire parametreleri komut satırından ayarlanabiliyor (`--param2`, `--min-radius`, `--max-radius`, `--min-dist`) — para1: 3107 → 16 daire
+- [ ] Para fotoğraflarında eğik açı nedeniyle paralar elips görünüyor; Hough daire bunları tam yakalayamıyor → raporda "zor durum" olarak tartış
 - [ ] Dashcam videoları `.gitignore`'da — ekiple paylaşım yolu bul (Drive linki veya küçük bir örnek video)
 - [ ] Zor durumlar: viraj, gölge, gece, silik şerit — başarısızlıkları raporla
 - [x] (Bonus) Renk filtresi (HLS/HSV ile beyaz/sarı şerit maskesi) eklendi
