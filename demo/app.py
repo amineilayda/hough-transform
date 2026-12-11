@@ -154,6 +154,11 @@ def resize_keep_aspect(img: np.ndarray, max_dim: int) -> np.ndarray:
     return cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
 
 
+def explain_params(rows):
+    """Kontrollerin altına kısa açıklama listesi yazar. rows: [(ad, açıklama), ...]"""
+    st.caption("  \n".join(f"**{name}:** {desc}" for name, desc in rows))
+
+
 def list_dataset_images():
     real = sorted(glob.glob("data/real/*.*"))
     synth = sorted(glob.glob("data/synthetic/*.*"))
@@ -219,6 +224,9 @@ with tab_live:
             value=800,
             help="Yüksek çözünürlüklü fotoğraflarda canlı etkileşimi akıcı tutar.",
         )
+        explain_params([
+            ("İşlem Çözünürlüğü", "Görüntünün uzun kenarı bu piksele küçültülür. Küçük değer hızlıdır; büyük değer daha ayrıntılı ama yavaştır (özellikle bizim kodda)."),
+        ])
         work_img = resize_keep_aspect(img_bgr, max_dim)
 
         st.divider()
@@ -236,6 +244,10 @@ with tab_live:
             "Karşılaştırma Modu",
             ["Yan Yana (Custom vs OpenCV)", "Sadece Custom (Bizim Kod)", "Sadece OpenCV"],
         )
+        explain_params([
+            ("Algoritma Görevi", "Ne aranacağı: sonsuz doğrular, doğru parçaları, daireler veya yol şeritleri."),
+            ("Karşılaştırma Modu", "Custom = sıfırdan yazdığımız kod, OpenCV = hazır kütüphane. Yan yana modda ikisi aynı girdiyle çalışır."),
+        ])
 
     col_ctrl1, col_ctrl2, col_ctrl3, col_ctrl4 = st.columns(4)
 
@@ -252,6 +264,11 @@ with tab_live:
             threshold = st.slider("Oy Eşiği (Threshold)", 30, 1000, 250, step=10)
         with col_ctrl4:
             max_draw = st.slider("Maks. Çizilecek Doğru", 10, 500, 150, step=10)
+        explain_params([
+            ("Canny Low / High", "Kenar bulmanın iki eşiği. Gradyanı High'dan büyük pikseller kesin kenar; Low ile High arasındakiler güçlü bir kenara bağlıysa kenar sayılır. Düşük değerler daha çok kenar (ve gürültü) verir."),
+            ("Oy Eşiği", "Bir (ρ, θ) hücresinin doğru sayılması için gereken en az oy, yani o doğru üzerindeki en az kenar pikseli sayısı. Artırınca yalnızca uzun ve güçlü doğrular kalır."),
+            ("Maks. Çizilecek Doğru", "Yalnızca görüntüye kaç doğru çizileceği; tespiti etkilemez, en çok oy alanlar önce çizilir."),
+        ])
 
         edges = edge_map(work_img, low=canny_low, high=max(canny_low + 1, canny_high))
 
@@ -291,6 +308,12 @@ with tab_live:
         with col_ctrl4:
             min_len = st.slider("Min Çizgi Uzunluğu", 10, 300, 40)
             max_gap = st.slider("Maks Boşluk (Max Gap)", 1, 100, 15)
+        explain_params([
+            ("Canny Low / High", "Kenar bulmanın iki eşiği. Gradyanı High'dan büyük pikseller kesin kenar; Low ile High arasındakiler güçlü bir kenara bağlıysa kenar sayılır. Düşük değerler daha çok kenar (ve gürültü) verir."),
+            ("Oy Eşiği", "Bir doğru parçası aranmaya başlamadan önce o doğrultunun toplaması gereken en az oy."),
+            ("Min Çizgi Uzunluğu", "Bu pikselden kısa parçalar atılır. Kısa kırıntıları ve dokuyu eler."),
+            ("Maks Boşluk", "Aynı doğru üzerindeki iki parça arasındaki boşluk bundan küçükse tek parça olarak birleştirilir. Kesik çizgiler (ör. şeritler) için artırılır."),
+        ])
 
         edges = edge_map(work_img, low=canny_low, high=max(canny_low + 1, canny_high))
 
@@ -321,6 +344,12 @@ with tab_live:
             min_dist = st.slider("Min Merkez Mesafesi", 10, 200, 45)
         with col_ctrl4:
             r_range = st.slider("Yarıçap Aralığı (px)", 5, 250, (15, 130))
+        explain_params([
+            ("param1", "İçeride kullanılan Canny'nin üst eşiği (alt eşik bunun yarısı). Yükseltince yalnızca keskin kenarlar oy verir."),
+            ("param2", "Bir noktanın daire merkezi sayılması için gereken oy. En etkili ayar: düşükse sahte daireler çoğalır, yüksekse bazı daireler kaçar."),
+            ("Min Merkez Mesafesi", "İki daire merkezi arasındaki en küçük uzaklık. Küçükse aynı daire birkaç kez bulunur, büyükse yan yana daireler kaybolur."),
+            ("Yarıçap Aralığı", "Aranacak en küçük ve en büyük yarıçap (piksel). Nesnenin boyutuna göre daraltmak hem hızı hem doğruluğu artırır."),
+        ])
 
         gray = to_gray(work_img)
         edges = cv2.Canny(gray, max(1, param1 // 2), param1)
@@ -371,6 +400,13 @@ with tab_live:
             lane_thr = st.slider("Hough Eşiği", 6, 200, 15)
         with col_ctrl4:
             lane_min_len = st.slider("Min Segment Uzunluğu", 6, 150, 12)
+        explain_params([
+            ("ROI Üst Oran", "İlgi bölgesinin (yamuk) üst kenarının görüntü yüksekliğine oranı. Bunun üstü (gökyüzü, ağaçlar) yok sayılır; büyütünce bölge daralır."),
+            ("Renk Maskesi", "Yalnızca beyaz ve sarı piksellerin yakınındaki kenarlar kullanılır. Gölge ve asfalt çatlaklarını eler."),
+            ("Min Eğim |m|", "Eğimi bundan küçük (yataya yakın) parçalar şerit sayılmaz; araç tamponu ve gölge çizgilerini eler."),
+            ("Parçaları Birleştir", "Benzer eğim ve konumdaki kısa parçaları tek bir şerit çizgisinde birleştirip yukarı uzatır."),
+            ("Hough Eşiği / Min Segment Uzunluğu", "HoughLinesP'nin oy eşiği ve en kısa parça uzunluğu. Silik şeritlerde düşürülür."),
+        ])
 
         edges = edge_map(work_img, low=50, high=150)
         res_custom, res_ocv = None, None
@@ -453,6 +489,9 @@ with tab_live:
             "İşaretlerin üst üste binmesi iki uygulamanın aynı doğruları bulduğunu gösterir."
         )
         log_scale = st.checkbox("Logaritmik ölçek (zayıf eğrileri de göster)", value=True)
+        explain_params([
+            ("Logaritmik ölçek", "Renkler log(1 + oy) ile çizilir; tek pikselin zayıf sinüs eğrileri de görünür. Kapatınca yalnızca güçlü tepeler parlar."),
+        ])
         acc_v, rhos_v, thetas_v = hough_acc
         fig_acc = plot_accumulator(acc_v, rhos_v, thetas_v,
                                    custom_lines=acc_lines_c, opencv_lines=acc_lines_o,
@@ -491,6 +530,14 @@ with tab_video:
             v_min_slope = st.slider("Video Min Eğim (|m|)", 0.10, 1.20, 0.30, step=0.05)
         with s_col3:
             smooth_alpha = st.slider("Yumuşatma Katsayısı (Alpha)", 0.0, 1.0, 0.35, step=0.05)
+
+        explain_params([
+            ("Video İşlem Genişliği", "Her kare bu genişliğe küçültülür; küçük değer daha hızlı işler."),
+            ("Kare Adımı", "Her N. kare işlenir. 3 ise karelerin üçte biri işlenir; sunumda akıcılık için artırılır."),
+            ("Maks. İşlenecek Kare", "En fazla kaç kare işleneceği; uzun videolarda süreyi sınırlar."),
+            ("Video ROI Üst Oran / Min Eğim", "Görsel sekmesindeki ROI ve eğim ayarlarıyla aynı, video için ayrı tutulur."),
+            ("Yumuşatma (Alpha)", "Şerit konumunun önceki karelere ne kadar bağlı kalacağı. 0 = her kare bağımsız (titrek), 1'e yaklaştıkça daha kararlı ama geç tepki verir."),
+        ])
 
         if st.button("Videoyu İşle ve Karşılaştır", type="primary"):
             cap = cv2.VideoCapture(selected_vid)
@@ -605,6 +652,10 @@ with tab_bench:
         ["data/synthetic/lines_noise0.png", "data/synthetic/lines_noise10.png", "data/real/bina1.jpg"],
     )
     include_loop = st.checkbox("Saf Python Döngüsünü (build_accumulator_loop) Dahil Et", value=True)
+    explain_params([
+        ("Hız Benchmark Görseli", "Hız ölçümünün yapılacağı görüntü. Çok kenarlı görüntülerde (bina) fark daha belirgin olur."),
+        ("Saf Python Döngüsü", "Akümülatörün döngüyle yazılmış yavaş sürümünü de ölçer; NumPy sürümünün kaç kat hızlı olduğunu gösterir. Büyük görüntüde birkaç saniye sürebilir."),
+    ])
 
     b_col1, b_col2 = st.columns(2)
     run_speed_clicked = b_col1.button("Canlı Hız Benchmark Çalıştır", type="primary")

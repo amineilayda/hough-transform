@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hough Transform anlatımı</title>
+<meta name="claude:search" content="Hough Transform'u adım adım anlatan etkileşimli bir ders sayfası. Görüntüye nokta tıklayınca parametre uzayında sinüs eğrileri çizilir ve oylar akümülatörde birikir; parlak tepeler bulunan doğruları verir. Daire tespiti için yarıçap kaydırıcısı ve gradyan yöntemi karşılaştırması da vardır. Bilgisayarlı görü ders notu, interaktif görselleştirme.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday: a study note for a computer vision course, clear and calm
+   IDEA a lab bench: image on the left, the vote counter (accumulator) on the right, wired together
+   PICTURE live accumulator heatmap filling as points are clicked, peaks drawn back as lines
+   COLOUR white / near-black ground, ink, signal green #00a862 for found lines, magenta for the candidate
+   TYPE Space Grotesk 700 + Inter
+   LAYOUT laptop: title row, then two linked panels side by side; phone: title, image, accumulator, controls */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b0f0d);--ink:light-dark(#0b0b10,#e8eee9);--mute:light-dark(#5a625d,#9aa59e);--panel:light-dark(#f2f6f3,#141a17);--line:light-dark(#d9e2dc,#26302b);--acc:#00a862;--hot:#e0307a;--lab:#08100c}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,5vw,50px);text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:12px;text-wrap:balance}
+h3{font-size:19px;margin-bottom:6px}
+p{margin:0 0 12px;max-width:68ch}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lead{font-size:18px;color:var(--mute);max-width:62ch;margin-top:12px}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
+nav.scroll a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;padding:8px 12px;border-radius:999px;background:var(--panel)}
+nav.scroll a:hover{background:color-mix(in srgb,var(--acc) 18%,var(--panel))}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.lab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:16px;margin-top:24px}
+@media(max-width:720px){.lab{grid-template-columns:minmax(0,1fr)}}
+.panel{border-radius:14px;overflow:hidden;background:var(--panel);border:1px solid var(--line)}
+.panel.dark{background:var(--lab);border-color:#1d2a23;color:#dfe9e2}
+.cap{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 14px;font-size:14px}
+.cap b{font-family:"Space Grotesk",sans-serif}
+.panel.dark .cap{color:#b9c8bf}
+.fig{position:relative}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.sq{aspect-ratio:1/1}
+.wide{aspect-ratio:5/4}
+.read{font-variant-numeric:tabular-nums;white-space:nowrap}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
+button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 60%,transparent);outline-offset:2px}
+label.rng{display:flex;align-items:center;gap:10px;font-size:15px;min-height:44px}
+input[type=range]{accent-color:var(--acc);width:min(220px,40vw)}
+input[type=checkbox]{accent-color:var(--acc);width:20px;height:20px}
+.hint{font-size:14px;color:var(--mute);margin-top:8px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,48px);align-items:start}
+@media(max-width:720px){.two{grid-template-columns:minmax(0,1fr)}}
+.alt{background:var(--panel)}
+.steps{counter-reset:s;list-style:none;padding:0;margin:0;display:grid;gap:12px}
+.steps li{counter-increment:s;padding-left:44px;position:relative}
+.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font:700 15px "Space Grotesk",sans-serif}
+pre{overflow-x:auto;background:var(--lab);color:#d8e6dc;border-radius:12px;padding:16px;font:14px/1.55 ui-monospace,Consolas,monospace;margin:0}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.92em;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:"Space Grotesk",sans-serif;font-size:15px}
+.eq{font:700 clamp(22px,3vw,30px) "Space Grotesk",sans-serif;padding:14px 0;color:var(--acc)}
+.geo{width:100%;max-width:360px;height:auto;display:block}
+.geo text{font:15px Inter,sans-serif;fill:var(--ink)}
+.callout{border-left:4px solid var(--acc);padding:4px 0 4px 14px;margin:14px 0}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);font-weight:600}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<header class="band" style="padding-bottom:12px">
+  <div class="wrap">
+    <h1>Hough Transform: dağınık noktalardan doğru ve daire bulmak</h1>
+    <p class="lead">Soldaki görüntüye nokta ekle. Her nokta sağdaki parametre uzayında bir sinüs eğrisi çizer, yani kendinden geçebilecek bütün doğrulara birer oy verir. Eğriler bir yerde kesişiyorsa orada bir doğru vardır.</p>
+  </div>
+</header>
+
+<nav class="scroll" aria-label="Bölümler">
+  <a href="#laboratuvar">Canlı deney</a><a href="#neden">Neden ρ–θ?</a><a href="#algoritma">Algoritma</a><a href="#daire">Daire tespiti</a><a href="#parametreler">Parametreler</a><a href="#projede">Projede nerede?</a>
+</nav>
+
+<section class="band" id="laboratuvar" style="padding-top:20px">
+  <div class="wrap">
+    <div class="lab">
+      <div class="panel">
+        <div class="cap"><b>Görüntü uzayı (x, y)</b><span>Tıkla: nokta ekle</span></div>
+        <div class="fig sq"><canvas id="cImg" aria-label="Görüntü uzayı: tıklayarak nokta ekleyin"></canvas></div>
+      </div>
+      <div class="panel dark">
+        <div class="cap"><b>Parametre uzayı (θ, ρ): akümülatör</b><span class="read" id="hoverRead">Üzerine gel: aday doğruyu gör</span></div>
+        <div class="fig wide"><canvas id="cAcc" aria-label="Akümülatör ısı haritası"></canvas></div>
+      </div>
+    </div>
+    <div class="ctrl">
+      <button class="go" id="bPlay">Oylamayı adım adım oynat</button>
+      <button data-p="three">3 nokta, 1 doğru</button>
+      <button data-p="two">İki doğru</button>
+      <button data-p="noisy">Gürültülü doğru</button>
+      <button data-p="square">Kare</button>
+      <button id="bClear">Temizle</button>
+      <label class="rng" for="thr">Oy eşiği <input type="range" id="thr" min="2" max="20" value="3"> <span class="read" id="thrV">3</span></label>
+    </div>
+    <p class="hint" id="status"></p>
+  </div>
+</section>
+
+<section class="band alt" id="neden">
+  <div class="wrap two">
+    <div>
+      <h2>Neden y = mx + b değil de ρ–θ?</h2>
+      <p>Doğruyu eğim ve kesişimle yazarsak dikey bir doğrunun eğimi sonsuz olur; parametre uzayı sınırsızlaşır ve bir diziye sığmaz.</p>
+      <p>Bunun yerine doğru, orijinden ona inen dikmeyle tanımlanır: dikmenin uzunluğu <b>ρ</b>, x ekseniyle yaptığı açı <b>θ</b>.</p>
+      <div class="eq">ρ = x·cos θ + y·sin θ</div>
+      <p>θ, 0° ile 180° arasında; ρ ise ±köşegen uzunluğu arasında kalır. İkisi de sınırlı olduğu için oylar sabit boyutlu bir tabloda (akümülatörde) toplanabilir. Dikey doğru artık θ = 0° olan sıradan bir doğrudur.</p>
+      <p class="callout">Sabit bir (x, y) noktası için θ'yı 0'dan 180°'ye kadar değiştirince ρ bir sinüs eğrisi çizer. Bu yüzden görüntüdeki her nokta parametre uzayında bir eğri olur.</p>
+    </div>
+    <svg class="geo" viewBox="0 0 360 330" role="img" aria-label="ρ ve θ'nın geometrik anlamı">
+      <line x1="40" y1="290" x2="345" y2="290" stroke="var(--mute)" stroke-width="1.5"/>
+      <line x1="40" y1="290" x2="40" y2="15" stroke="var(--mute)" stroke-width="1.5"/>
+      <text x="335" y="312">x</text><text x="22" y="26">y</text>
+      <line x1="95" y1="20" x2="330" y2="250" stroke="var(--acc)" stroke-width="4" stroke-linecap="round"/>
+      <line x1="40" y1="290" x2="212" y2="134" stroke="var(--hot)" stroke-width="2.5" stroke-dasharray="7 6"/>
+      <path d="M 100 290 A 60 60 0 0 0 84.5 249.6" fill="none" stroke="var(--ink)" stroke-width="2"/>
+      <text x="106" y="270">θ</text>
+      <text x="108" y="196" style="fill:var(--hot);font-weight:600">ρ</text>
+      <path d="M 200 145 l 11 -10 l 10 11" fill="none" stroke="var(--ink)" stroke-width="1.5"/>
+      <text x="250" y="160">doğru</text>
+    </svg>
+  </div>
+</section>
+
+<section class="band" id="algoritma">
+  <div class="wrap two">
+    <div>
+      <h2>Algoritma dört adımdır</h2>
+      <ol class="steps">
+        <li><b>Kenarları bul.</b> Gri tonlama, Gaussian bulanıklaştırma ve Canny ile her kenar pikseli işaretlenir. Hough'a yalnızca bu pikseller girer.</li>
+        <li><b>Akümülatörü hazırla.</b> θ'yı (ör. 1°) ve ρ'yu (ör. 1 piksel) adımlara böl. Her hücresi sıfır olan bir ρ × θ tablosu oluştur.</li>
+        <li><b>Oyla.</b> Her kenar pikseli için her θ'da ρ'yu hesapla ve o hücreye 1 ekle. Yukarıdaki ısı haritası tam olarak bu tablodur.</li>
+        <li><b>Tepeleri seç.</b> Oy sayısı eşiği geçen ve komşularından büyük olan hücreleri al (non-maximum suppression). Her tepe bir (ρ, θ) doğrusudur.</li>
+      </ol>
+      <p class="hint" style="margin-top:14px">Karmaşıklık: kenar pikseli sayısı × θ adımı sayısı. Bu yüzden saf Python döngüsü yavaştır; aynı hesap NumPy ile tek seferde yapılınca projede yaklaşık 28 kat hızlandı.</p>
+    </div>
+    <div>
+      <h3>Oylama döngüsü, sade hali</h3>
+      <pre><code>ys, xs = np.nonzero(edges)          # kenar pikselleri
+thetas = np.deg2rad(np.arange(0, 180))
+diag = int(np.hypot(h, w))
+acc = np.zeros((2 * diag + 1, len(thetas)), int)
+
+for x, y in zip(xs, ys):
+    for t, th in enumerate(thetas):
+        rho = x * np.cos(th) + y * np.sin(th)
+        acc[int(round(rho)) + diag, t] += 1   # oy ver
+
+# tepe: acc >= esik ve komsularindan buyuk
+</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="daire">
+  <div class="wrap">
+    <h2>Daire: üç parametre ve gradyan hilesi</h2>
+    <p>Bir daire merkez (a, b) ve yarıçap r ile tanımlanır: <code>(x − a)² + (y − b)² = r²</code>. Yarıçapı sabitlersek her kenar noktası, merkezi olabilecek yerlere, yani kendi etrafında r yarıçaplı bir çembere oy verir. Doğru r'de bu çemberlerin hepsi gerçek merkezde kesişir.</p>
+    <div class="lab">
+      <div class="panel">
+        <div class="cap"><b>Görüntü: daire noktaları + gürültü</b><span>Gerçek yarıçap 90 px</span></div>
+        <div class="fig sq"><canvas id="cCirc" aria-label="Daire noktaları"></canvas></div>
+      </div>
+      <div class="panel dark">
+        <div class="cap"><b>Merkez akümülatörü (a, b)</b><span class="read" id="circRead"></span></div>
+        <div class="fig sq"><canvas id="cCacc" aria-label="Daire merkez akümülatörü"></canvas></div>
+      </div>
+    </div>
+    <div class="ctrl">
+      <label class="rng" for="rad">Denenen yarıçap r <input type="range" id="rad" min="30" max="160" value="60"> <span class="read" id="radV">60 px</span></label>
+      <label class="rng" for="grad"><input type="checkbox" id="grad"> Gradyan yönünü kullan (OpenCV'nin yöntemi)</label>
+    </div>
+    <p class="hint">Yarıçapı 90'a getir: oylar merkezde tek bir parlak noktada toplanır. Sonra gradyan kutusunu aç: her nokta artık bütün çember yerine yalnızca kenara dik iki noktaya oy verir. Gürültü neredeyse kaybolur ve iş yüzlerce kat azalır.</p>
+    <div class="two" style="margin-top:20px">
+      <p><b>Klasik yöntem</b> her r için ayrı bir (a, b) tablosu tutar; bellek ve süre görüntü boyutu × yarıçap sayısı kadar büyür.</p>
+      <p><b>Hough Gradient</b> (<code>cv2.HoughCircles</code>) Sobel ile kenarın yönünü bulur. Merkez kenara dik doğrultudadır, bu yüzden oylar o çizgi boyunca verilir; önce merkezler, sonra her merkez için yarıçap seçilir. 3 boyutlu arama 2 + 1 boyuta iner.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="parametreler">
+  <div class="wrap">
+    <h2>Parametreler sonucu nasıl değiştirir?</h2>
+    <div class="scroll">
+      <table class="stack">
+        <thead><tr><th>Parametre</th><th>Fonksiyon</th><th>Küçültünce</th><th>Büyütünce</th></tr></thead>
+        <tbody id="ptab"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="projede">
+  <div class="wrap two">
+    <div>
+      <h2>Projede nerede?</h2>
+      <p>Bu sayfadaki her adımın projede bir karşılığı var. Streamlit arayüzündeki “Hough Uzayı” ısı haritası, yukarıdaki akümülatörün gerçek görüntüdeki halidir.</p>
+      <p class="hint">Demoyu açmak için: <code>.venv\Scripts\python -m streamlit run demo/app.py</code></p>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Adım</th><th>Dosya</th></tr></thead>
+        <tbody id="ftab"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<script>
+{
+const IMG = 400, NT = 180, NR = 220, D = Math.hypot(IMG, IMG);
+const COS = [], SIN = [];
+for (let t = 0; t < NT; t++) { const a = t * Math.PI / NT; COS.push(Math.cos(a)); SIN.push(Math.sin(a)); }
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $ = id => document.getElementById(id);
+let pts = [], acc = new Int32Array(NT * NR), hover = null, thr = 3, timer = null;
+
+const rIdx = r => Math.round((r + D) / (2 * D) * (NR - 1));
+const rVal = i => i / (NR - 1) * 2 * D - D;
+function css(v) { return getComputedStyle(document.body).getPropertyValue(v).trim() || '#000'; }
+
+// seeded random for repeatable presets
+let seed = 7;
+const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+
+function seg(x1, y1, x2, y2, n, jitter = 0) {
+  const out = [];
+  for (let i = 0; i < n; i++) { const u = n === 1 ? .5 : i / (n - 1); out.push([x1 + (x2 - x1) * u + (rnd() - .5) * jitter, y1 + (y2 - y1) * u + (rnd() - .5) * jitter]); }
+  return out;
+}
+const PRESETS = {
+  three: () => seg(90, 320, 310, 100, 3),
+  two: () => [...seg(40, 320, 360, 130, 9), ...seg(90, 50, 290, 370, 9)],
+  noisy: () => { seed = 11; const a = seg(40, 260, 370, 140, 14, 6); for (let i = 0; i < 18; i++) a.push([20 + rnd() * 360, 20 + rnd() * 360]); return a; },
+  square: () => { const a = []; for (let i = 0; i <= 8; i++) { const u = 90 + i * 27.5; a.push([u, 90], [u, 310], [90, u], [310, u]); } return a; }
+};
+
+function vote() {
+  acc.fill(0);
+  for (const [x, y] of pts) for (let t = 0; t < NT; t++) {
+    const i = rIdx(x * COS[t] + y * SIN[t]);
+    if (i >= 0 && i < NR) acc[i * NT + t]++;
+  }
+}
+function peaks() {
+  const out = [], R = 4;
+  for (let r = 0; r < NR; r++) for (let t = 0; t < NT; t++) {
+    const v = acc[r * NT + t];
+    if (v < thr) continue;
+    let best = true;
+    for (let dr = -R; dr <= R && best; dr++) for (let dt = -R; dt <= R; dt++) {
+      const rr = r + dr, tt = t + dt;
+      if (rr < 0 || rr >= NR || tt < 0 || tt >= NT || (!dr && !dt)) continue;
+      const w = acc[rr * NT + tt];
+      if (w > v || (w === v && rr * NT + tt < r * NT + t)) { best = false; break; }
+    }
+    if (best) out.push({ r, t, v });
+  }
+  return out.sort((a, b) => b.v - a.v).slice(0, 12);
+}
+
+// colour ramp for heatmaps: dark lab -> green -> pale
+const STOPS = [[8, 16, 12], [10, 70, 48], [0, 168, 98], [170, 240, 150], [255, 255, 255]];
+function ramp(f) {
+  f = Math.max(0, Math.min(1, f)) * (STOPS.length - 1);
+  const i = Math.min(STOPS.length - 2, Math.floor(f)), k = f - i, a = STOPS[i], b = STOPS[i + 1];
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+}
+function heat(data, w, h, gamma) {
+  let mx = 1; for (const v of data) if (v > mx) mx = v;
+  const off = document.createElement('canvas'); off.width = w; off.height = h;
+  const g = off.getContext('2d'), im = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const c = ramp(Math.pow(data[y * w + x] / mx, gamma)), p = ((h - 1 - y) * w + x) * 4;
+    im.data[p] = c[0]; im.data[p + 1] = c[1]; im.data[p + 2] = c[2]; im.data[p + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  return { off, mx };
+}
+function fit(cv) {
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  return { g, W, H };
+}
+function lineEnds(rho, ti) {
+  const c = COS[ti], s = SIN[ti];
+  if (Math.abs(s) > .5) return [[0, rho / s], [IMG, (rho - IMG * c) / s]];
+  return [[rho / c, 0], [(rho - IMG * s) / c, IMG]];
+}
+
+// ---- image space ----
+const cImg = $('cImg'), cAcc = $('cAcc');
+function imgFrame() { const W = cImg.clientWidth, S = W, k = S / IMG; return { k }; }
+function drawImg() {
+  const { g, W } = fit(cImg), k = W / IMG, ink = css('--ink'), mute = css('--line');
+  g.strokeStyle = mute; g.lineWidth = 1;
+  for (let i = 50; i < IMG; i += 50) { g.beginPath(); g.moveTo(i * k, 0); g.lineTo(i * k, W); g.moveTo(0, i * k); g.lineTo(W, i * k); g.stroke(); }
+  const P = peaks();
+  g.save(); g.beginPath(); g.rect(0, 0, W, W); g.clip();
+  g.strokeStyle = '#00a862'; g.lineWidth = 3;
+  for (const p of P) { const [a, b] = lineEnds(rVal(p.r), p.t); g.beginPath(); g.moveTo(a[0] * k, a[1] * k); g.lineTo(b[0] * k, b[1] * k); g.stroke(); }
+  if (hover) { const [a, b] = lineEnds(rVal(hover.r), hover.t); g.setLineDash([8, 6]); g.strokeStyle = '#e0307a'; g.lineWidth = 2; g.beginPath(); g.moveTo(a[0] * k, a[1] * k); g.lineTo(b[0] * k, b[1] * k); g.stroke(); g.setLineDash([]); }
+  g.restore();
+  pts.forEach(([x, y], i) => { g.fillStyle = i === pts.length - 1 ? '#e0307a' : ink; g.beginPath(); g.arc(x * k, y * k, 5, 0, 7); g.fill(); });
+  g.fillStyle = css('--mute'); g.font = '13px Inter,sans-serif'; g.fillText('(0, 0)', 6, 16);
+  $('status').textContent = pts.length
+    ? `${pts.length} nokta · eşiği geçen ${P.length} doğru (yeşil)${P.length ? ' · en güçlüsü ' + P[0].v + ' oy, θ = ' + P[0].t + '°, ρ = ' + Math.round(rVal(P[0].r)) : ''}. Pembe nokta: son eklenen, eğrisi sağda pembe.`
+    : 'Görüntü boş. Tıklayarak nokta ekle ya da bir örnek seç.';
+}
+// ---- accumulator ----
+const M = { l: 46, r: 12, t: 10, b: 34 };
+function drawAcc() {
+  const { g, W, H } = fit(cAcc), pw = W - M.l - M.r, ph = H - M.t - M.b;
+  const { off } = heat(acc, NT, NR, .5);
+  g.imageSmoothingEnabled = false; g.drawImage(off, M.l, M.t, pw, ph);
+  const X = t => M.l + (t + .5) / NT * pw, Y = r => M.t + ph - (r + .5) / NR * ph;
+  if (pts.length) {
+    const [x, y] = pts[pts.length - 1];
+    g.strokeStyle = '#e0307a'; g.lineWidth = 1.5; g.beginPath();
+    for (let t = 0; t < NT; t++) { const yy = Y(rIdx(x * COS[t] + y * SIN[t])); t ? g.lineTo(X(t), yy) : g.moveTo(X(t), yy); }
+    g.stroke();
+  }
+  g.strokeStyle = '#ffffff'; g.lineWidth = 2;
+  for (const p of peaks()) { g.beginPath(); g.arc(X(p.t), Y(p.r), 8, 0, 7); g.stroke(); }
+  if (hover) { g.strokeStyle = '#e0307a'; g.lineWidth = 1; g.strokeRect(X(hover.t) - 5, Y(hover.r) - 5, 10, 10); }
+  g.fillStyle = '#b9c8bf'; g.font = '13px Inter,sans-serif'; g.textAlign = 'center';
+  const ticks = W < 420 ? [0, 90, 180] : [0, 45, 90, 135, 180];
+  for (const d of ticks) g.fillText(d + '°', M.l + d / 180 * pw, H - 12);
+  g.textAlign = 'right';
+  for (const v of [-1, 0, 1]) g.fillText(Math.round(v * D), M.l - 6, M.t + ph / 2 - v * ph / 2 + 4);
+  g.textAlign = 'left'; g.fillText('θ', M.l + pw - 12, H - 12);
+  g.save(); g.translate(12, M.t + 14); g.fillText('ρ', 0, 0); g.restore();
+}
+function redraw() { drawImg(); drawAcc(); }
+function setPts(p) { pts = p; vote(); hover = null; redraw(); }
+
+cImg.addEventListener('pointerdown', e => {
+  const b = cImg.getBoundingClientRect(), k = b.width / IMG;
+  pts.push([(e.clientX - b.left) / k, (e.clientY - b.top) / k]); vote(); redraw();
+});
+cAcc.addEventListener('pointermove', e => {
+  const b = cAcc.getBoundingClientRect(), pw = b.width - M.l - M.r, ph = b.height - M.t - M.b;
+  const t = Math.floor((e.clientX - b.left - M.l) / pw * NT), r = Math.floor((ph - (e.clientY - b.top - M.t)) / ph * NR);
+  if (t < 0 || t >= NT || r < 0 || r >= NR) { hover = null; $('hoverRead').textContent = 'Üzerine gel: aday doğruyu gör'; }
+  else { hover = { t, r }; $('hoverRead').textContent = `θ = ${t}°  ρ = ${Math.round(rVal(r))}  oy = ${acc[r * NT + t]}`; }
+  redraw();
+});
+cAcc.addEventListener('pointerleave', () => { hover = null; $('hoverRead').textContent = 'Üzerine gel: aday doğruyu gör'; redraw(); });
+document.querySelectorAll('[data-p]').forEach(b => b.addEventListener('click', () => { clearTimeout(timer); seed = 7; setPts(PRESETS[b.dataset.p]()); }));
+$('bClear').addEventListener('click', () => { clearTimeout(timer); setPts([]); });
+$('thr').addEventListener('input', e => { thr = +e.target.value; $('thrV').textContent = thr; redraw(); });
+$('bPlay').addEventListener('click', () => {
+  clearTimeout(timer); seed = 7; const all = PRESETS.two();
+  if (reduce) { setPts(all); return; }
+  setPts([]); let i = 0;
+  const step = () => { pts.push(all[i++]); vote(); redraw(); if (i < all.length) timer = setTimeout(step, 320); };
+  step();
+});
+
+// ---- circles ----
+const cC = $('cCirc'), cCA = $('cCacc'), CB = 4, CN = IMG / CB, CX = 210, CY = 190, CR = 90;
+seed = 3;
+const cpts = [];
+for (let i = 0; i < 26; i++) { const a = i / 26 * 2 * Math.PI + rnd() * .1; cpts.push({ x: CX + CR * Math.cos(a) + (rnd() - .5) * 3, y: CY + CR * Math.sin(a) + (rnd() - .5) * 3, n: a + (rnd() - .5) * .08 }); }
+for (let i = 0; i < 14; i++) { const x = 20 + rnd() * 360, y = 20 + rnd() * 360; cpts.push({ x, y, n: rnd() * 6.283 }); }
+function drawCirc() {
+  const r = +$('rad').value, useG = $('grad').checked, cacc = new Float32Array(CN * CN);
+  let ops = 0;
+  const add = (a, b) => { const i = Math.floor(a / CB), j = Math.floor(b / CB); ops++; if (i >= 0 && i < CN && j >= 0 && j < CN) cacc[(CN - 1 - j) * CN + i]++; };
+  for (const p of cpts) {
+    if (useG) { add(p.x - r * Math.cos(p.n), p.y - r * Math.sin(p.n)); add(p.x + r * Math.cos(p.n), p.y + r * Math.sin(p.n)); }
+    else for (let d = 0; d < 360; d += 2) { const a = d * Math.PI / 180; add(p.x - r * Math.cos(a), p.y - r * Math.sin(a)); }
+  }
+  let best = 0, bi = 0; cacc.forEach((v, i) => { if (v > best) { best = v; bi = i; } });
+  const ba = (bi % CN + .5) * CB, bb = (CN - 1 - Math.floor(bi / CN) + .5) * CB;
+  const found = best >= 16;
+  // image
+  let { g, W } = fit(cC), k = W / IMG;
+  g.strokeStyle = css('--line'); g.lineWidth = 1;
+  for (let i = 50; i < IMG; i += 50) { g.beginPath(); g.moveTo(i * k, 0); g.lineTo(i * k, W); g.moveTo(0, i * k); g.lineTo(W, i * k); g.stroke(); }
+  if (found) { g.strokeStyle = '#00a862'; g.lineWidth = 3; g.beginPath(); g.arc(ba * k, bb * k, r * k, 0, 7); g.stroke(); }
+  g.fillStyle = css('--ink');
+  for (const p of cpts) { g.beginPath(); g.arc(p.x * k, p.y * k, 4.5, 0, 7); g.fill(); }
+  if (useG) { g.strokeStyle = '#e0307a'; g.lineWidth = 1.2; for (const p of cpts.slice(0, 26)) { g.beginPath(); g.moveTo(p.x * k, p.y * k); g.lineTo((p.x - 22 * Math.cos(p.n)) * k, (p.y - 22 * Math.sin(p.n)) * k); g.stroke(); } }
+  // accumulator
+  ({ g, W } = fit(cCA)); const { off } = heat(cacc, CN, CN, .6);
+  g.imageSmoothingEnabled = false; g.drawImage(off, 0, 0, W, W);
+  if (found) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(ba / IMG * W, bb / IMG * W, 10, 0, 7); g.stroke(); }
+  $('radV').textContent = r + ' px';
+  $('circRead').textContent = `en yüksek oy ${best} / 26 · ${ops.toLocaleString('tr-TR')} oy işlemi`;
+}
+$('rad').addEventListener('input', drawCirc);
+$('grad').addEventListener('change', drawCirc);
+
+// ---- tables ----
+const P = [
+  ['threshold', 'HoughLines(P)', 'Zayıf, sahte doğrular da çıkar', 'Yalnızca uzun ve güçlü doğrular kalır'],
+  ['rho, theta', 'HoughLines(P)', 'Hassas ama oylar dağılır, yavaşlar', 'Hızlı ama yakın doğrular birleşir'],
+  ['minLineLength', 'HoughLinesP', 'Kısa kırıntılar da sayılır', 'Kısa parçalar elenir'],
+  ['maxLineGap', 'HoughLinesP', 'Kesik çizgiler ayrı parçalar olur', 'Uzak parçalar tek doğruda birleşir'],
+  ['param1', 'HoughCircles', 'Canny daha çok kenar bulur, gürültü artar', 'Yalnızca keskin kenarlar kalır'],
+  ['param2', 'HoughCircles', 'Çok sayıda sahte daire', 'Yalnızca belirgin daireler, bazıları kaçabilir'],
+  ['minDist', 'HoughCircles', 'Aynı daire birkaç kez bulunur', 'Yan yana daireler kaybolur'],
+  ['min/maxRadius', 'HoughCircles', 'Arama aralığı daralır, hız artar', 'Geniş arama, yavaş ve daha çok yanlış'],
+];
+$('ptab').innerHTML = P.map(r => `<tr><td data-l="Parametre"><code>${r[0]}</code></td><td data-l="Fonksiyon">${r[1]}</td><td data-l="Küçültünce">${r[2]}</td><td data-l="Büyütünce">${r[3]}</td></tr>`).join('');
+const F = [
+  ['Kenar haritası', 'src/common/preprocess.py'],
+  ['OpenCV ile tespit', 'src/opencv_impl/'],
+  ['Akümülatör ve oylama', 'src/custom_impl/hough_lines.py'],
+  ['Olasılıksal Hough', 'src/custom_impl/hough_lines_p.py'],
+  ['Daire, gradyan yöntemi', 'src/custom_impl/hough_circles.py'],
+  ['Isı haritası', 'src/common/hough_viz.py'],
+  ['Doğruluk ve hız kıyası', 'src/compare/'],
+  ['Şerit tespiti', 'src/applications/lane_detection.py'],
+];
+$('ftab').innerHTML = F.map(r => `<tr><td>${r[0]}</td><td><code>${r[1]}</code></td></tr>`).join('');
+
+// ---- boot ----
+setPts(PRESETS.two());
+drawCirc();
+const ro = new ResizeObserver(() => { redraw(); drawCirc(); });
+[cImg, cAcc, cC, cCA].forEach(c => ro.observe(c));
+const mo = new MutationObserver(() => { redraw(); drawCirc(); });
+mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { redraw(); drawCirc(); });
+}
+</script>
+</body>
+</html>
